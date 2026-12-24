@@ -76,6 +76,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .chip[aria-pressed=true]{background:var(--ink);color:#111;border-color:var(--ink)}
 .chip[aria-pressed=true] em{color:#555}
 .note{font-size:14px;color:var(--mute);padding-top:8px}
+.ctl .note[hidden]{display:none}
 </style>
 <nav class="ctl">
   <div class="wrap">
@@ -282,12 +283,13 @@ form input,form textarea{min-height:46px;border-radius:14px;border:1px solid var
 #bkd .r button{background:var(--bg)}
 #bkd .r .hot{background:var(--acc)}
 #bkd textarea{width:100%;height:110px;resize:none;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:10px 14px;font-size:16px}
-#tmk{min-height:46px;width:100%;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:9px 14px;font-size:16px}
+#tmk,#ghk{min-height:46px;width:100%;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:9px 14px;font-size:16px}
 #bkm{border-radius:14px;padding:12px 16px;background:var(--bg);border:1px solid var(--line);font-weight:600}
 #bkm.err{border-color:var(--acc);color:var(--acc2)}
 #bkm:empty{display:none}
 #bkq{display:grid;gap:12px;border:2px solid var(--acc);border-radius:18px;padding:16px}
 #bkq[hidden]{display:none}
+#ghbox{display:grid;gap:12px}#ghbox[hidden]{display:none}
 #bkq p{color:var(--ink);font-size:16px;font-weight:600}
 /* room for camera and home bar */
 body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:var(--bg);z-index:6}
@@ -321,6 +323,13 @@ main{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
     <input id="tmk" type="text" aria-label="TMDB-Schlüssel" placeholder="TMDB-Schlüssel einfügen …" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
     <div class="r"><button type="button" id="tmsave">Schlüssel speichern</button><button type="button" id="tmdel">Schlüssel entfernen</button></div>
     <p>Der Schlüssel bleibt nur auf diesem Gerät und steht nicht in deiner Sicherung. Streaming-Daten: JustWatch über TMDB. Diese App nutzt TMDB, ist aber nicht von TMDB geprüft oder zertifiziert.</p>
+    <div id="ghbox" hidden>
+    <h3>Abgleich PC und Handy</h3>
+    <p id="ghs"></p>
+    <input id="ghk" type="text" aria-label="GitHub-Zugangsschlüssel" placeholder="GitHub-Zugangsschlüssel einfügen …" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="r"><button type="button" id="ghsave">Abgleich einschalten</button><button type="button" id="ghnow">Jetzt abgleichen</button><button type="button" id="ghdel">Abgleich ausschalten</button></div>
+    <p>Deine Liste liegt dafür in deinem privaten GitHub-Projekt. Der Zugangsschlüssel bleibt nur auf diesem Gerät und steht nicht in deiner Sicherung.</p>
+    </div>
   </div>
 </dialog>
 <div class="toast" id="toast" role="status"><span id="tmsg"></span><button id="undo">Rückgängig</button></div>
@@ -431,7 +440,7 @@ function render(){
   }).join(''));
 }
 
-function put(it){it.upd=Date.now();items.set(it.id,it);render();Promise.resolve(save(it)).catch(()=>flash('Speichern fehlgeschlagen',false))}
+function put(it){it.upd=Date.now();items.set(it.id,it);render();Promise.resolve(save(it)).catch(()=>flash('Speichern fehlgeschlagen',false));syncSoon(800)}
 function setSt(s){editSt=s;document.querySelectorAll('#stseg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===s))}
 $('stseg').innerHTML=ORDER.map(s=>`<button type="button" data-s="${s}" aria-pressed="false">${ST[s]}</button>`).join('');
 const TY=['Serie','Anime','Film'];
@@ -1004,11 +1013,13 @@ function bkAsk(raw){
 }
 function bkApply(){
   const old=[...items],neu=bkNew;bkNew=null;$('bkq').hidden=true;if(!neu)return;
+  // a loaded backup replaces the list on the other devices too, so it has to count as the newest
+  const now=Date.now();if(ghKey())[...neu].sort((a,b)=>b.upd-a.upd).forEach((it,i)=>{it.upd=now-i});
   items.clear();neu.forEach(it=>items.set(it.id,it));
   // write, then read back: only then it is really saved
   let ok=false;try{const s=JSON.stringify([...items.values()]);localStorage.setItem(KEY,s);ok=localStorage.getItem(KEY)===s}catch{}
   if(!ok){items.clear();old.forEach(([k,v])=>items.set(k,v));save();render();return bkMsg('Speichern hat nicht geklappt. Deine bisherige Liste ist unverändert.',true)}
-  $('bkin').value='';render();bkInfo();bkMsg(`${bkCount(neu.length)} geladen und gespeichert.`);backfill();
+  $('bkin').value='';render();bkInfo();bkMsg(`${bkCount(neu.length)} geladen und gespeichert.`);tomb(old.map(([k])=>k).filter(k=>!items.has(k)));syncSoon(800);backfill();
 }
 const tmInfo=()=>{const k=tmKey();$('tms').textContent=k?'Eingeschaltet. Bei neuen Titeln sucht die App selbst, wo sie in Deutschland laufen.':'Noch aus. Mit deinem kostenlosen TMDB-Schlüssel zeigt die App selbst, wo ein Titel läuft.';$('tmdel').hidden=!k};
 $('tmsave').addEventListener('click',async()=>{
@@ -1020,7 +1031,7 @@ $('tmsave').addEventListener('click',async()=>{
   finally{$('tmsave').disabled=false}
 });
 $('tmdel').addEventListener('click',()=>{try{localStorage.removeItem(TK)}catch{}tmInfo();bkMsg('Schlüssel entfernt.')});
-const bkInfo=()=>{tmInfo();$('bkc').textContent=`Deine Liste hat gerade ${bkCount(items.size)}.`};
+const bkInfo=()=>{tmInfo();ghInfo();$('bkc').textContent=`Deine Liste hat gerade ${bkCount(items.size)}.`};
 $('bk').addEventListener('click',()=>{if(!loaded)return;bkNew=null;$('bkq').hidden=true;$('bkin').value='';bkMsg('');bkInfo();$('bkd').showModal();$('bkd').scrollTop=0});
 $('bkx').addEventListener('click',()=>$('bkd').close());
 $('bkcopy').addEventListener('click',async()=>{
@@ -1044,13 +1055,113 @@ $('bkf').addEventListener('change',async e=>{const f=e.target.files[0];e.target.
 $('bky').addEventListener('click',bkApply);
 $('bkn').addEventListener('click',()=>{bkNew=null;$('bkq').hidden=true;bkMsg('Abgebrochen. Es wurde nichts geändert.')});
 
+// ---- keep several devices in step through a private GitHub repository; the access key stays on this device
+const GR='repos/Jonxs1403/watchlist-daten',GF=GR+'/contents/watchlist.json',GK='watchlist-github',GD='watchlist-del';
+const GH={on:false,why:'',err:'',at:0,busy:null,again:false,timer:0,due:0};
+const ghKey=()=>{try{return localStorage.getItem(GK)||''}catch{return ''}};
+const gh=(path,opt={},key=ghKey())=>getJSON('https://api.github.com/'+path,{cache:'no-store',...opt,headers:{Authorization:'Bearer '+key,Accept:'application/vnd.github+json'}});
+const b64=s=>{let o='';for(const c of new TextEncoder().encode(s))o+=String.fromCharCode(c);return btoa(o)};
+const unb64=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,'')),c=>c.charCodeAt(0)));
+// deleted titles are remembered with their time, otherwise the other device would bring them back
+const dels=()=>{try{const d=JSON.parse(localStorage.getItem(GD)||'{}');return d&&typeof d==='object'&&!Array.isArray(d)?d:{}}catch{return {}}};
+const setDels=d=>{try{localStorage.setItem(GD,JSON.stringify(d))}catch{}};
+function tomb(ids){if(!ghKey()||!ids.length)return;const d=dels();ids.forEach(i=>{d[i]=Date.now()});setDels(d)}
+// one fixed way to write an entry, so that equal lists compare equal; dates are looked up by each device itself
+const canon=it=>Object.fromEntries(Object.keys(it).filter(k=>!/^(nx|added|upd)$/.test(k)&&it[k]!==''&&it[k]!=null&&it[k]!==0).sort().map(k=>[k,it[k]]).concat([['added',it.added||1],['upd',it.upd||1]]));
+const pack=(l,d)=>JSON.stringify({v:1,items:l.map(canon).sort((a,b)=>a.id<b.id?-1:1),del:Object.fromEntries(Object.entries(d).sort(([a],[b])=>a<b?-1:1))},null,1);
+// newer edit wins; for the same edit both devices must reach the same answer, whoever asks first
+const G1=['img','ref','year','tt','nf','imdb','rts'],G2=['pf','pft'];
+function mergeItem(a,b){
+  if((a.upd||0)!==(b.upd||0))return (a.upd||0)>(b.upd||0)?a:b;
+  const part=(x,g)=>JSON.stringify(g.map(k=>x[k]||'')),r={...b,...a};
+  const pick=(g,rank)=>{const d=rank(a)-rank(b)||(part(a,g)>=part(b,g)?1:-1),w=d>0?a:b;g.forEach(k=>{if(w[k]===undefined)delete r[k];else r[k]=w[k]})};
+  pick(G1,x=>(x.img?1e15:0)+(x.rts||0));pick(G2,x=>x.pft||0);
+  return r;
+}
+function mergeAll(l1,d1,l2,d2){
+  const d={...d1};for(const [k,v] of Object.entries(d2))if(Number.isFinite(v))d[k]=Math.max(d[k]||0,v);
+  const m=new Map(l1.map(x=>[x.id,x]));l2.forEach(x=>m.set(x.id,m.has(x.id)?mergeItem(m.get(x.id),x):x));
+  return {list:[...m.values()].filter(x=>!(d[x.id]>=(x.upd||0))),del:d};
+}
+// first contact: the same title entered separately on both devices becomes one
+function adopt(far){
+  const here=new Set(items.keys()),free=far.filter(x=>!here.has(x.id)),ids=new Set(far.map(x=>x.id));
+  for(const x of [...items.values()]){
+    if(ids.has(x.id))continue;
+    const i=free.findIndex(y=>y.type===x.type&&(x.ref&&y.ref?x.ref===y.ref:norm(x.title)===norm(y.title)));if(i<0)continue;
+    const y=free.splice(i,1)[0];items.delete(x.id);items.set(y.id,(x.upd||0)>(y.upd||0)?{...x,id:y.id}:y);
+  }
+}
+async function pull(key){
+  let f;try{f=await gh(GF,{},key)}catch(e){if(e.message==='404')return {list:[],del:{},text:''};throw e}
+  let o;try{o=JSON.parse(unb64(f.content));if(!Array.isArray(o.items))throw 0;
+    return {sha:f.sha,list:o.items.length?readBackup(JSON.stringify(o.items)):[],del:o.del||{},text:true}}catch{throw Error('file')}
+}
+async function syncOnce(first,key=ghKey()){
+  for(let n=0;;n++){
+    const far=await pull(key);
+    if(!first&&ghKey()!==key)return; // switched off meanwhile
+    if(first)adopt(far.list);
+    const mine=[...items.values()],m=mergeAll(mine,dels(),far.list,far.del),now=pack(m.list,m.del);
+    if(pack(mine,dels())!==now||mine.length!==m.list.length||first){
+      const old=new Map(items);items.clear();
+      m.list.forEach(x=>{const o=old.get(x.id),{nx,...r}=x;items.set(x.id,o?.nx&&o.ref===x.ref?{...r,nx:o.nx}:r)});
+      setDels(m.del);localStorage.setItem(KEY,JSON.stringify([...items.values()]));render();
+    }
+    if(far.text&&pack(far.list,far.del)===now)return;
+    try{await gh(GF,{method:'PUT',body:JSON.stringify({message:'Watchlist aktualisiert',content:b64(now),...(far.sha?{sha:far.sha}:{})})},key);return}
+    catch(e){if(n>3||!/^(409|422)$/.test(e.message))throw e} // the other device was faster: read again
+    await new Promise(r=>setTimeout(r,500+Math.random()*1000));
+  }
+}
+const ghWhy=e=>({401:'Der GitHub-Zugangsschlüssel ist ungültig oder abgelaufen. Erstelle einen neuen.',403:'Der GitHub-Zugangsschlüssel darf nicht speichern. Er braucht bei „Contents“ das Recht „Read and write“.',404:'Der GitHub-Zugangsschlüssel gilt nicht für das Projekt „watchlist-daten“.',file:'Die Liste auf GitHub ist beschädigt. Es wurde nichts überschrieben.'}[e.message]||'Abgleich gerade nicht möglich. Deine Änderungen sind auf diesem Gerät gespeichert und werden später abgeglichen.');
+function sync(){
+  if(!GH.on||!ghKey())return Promise.resolve();
+  if(GH.busy){GH.again=true;return GH.busy}
+  clearTimeout(GH.timer);GH.due=0;
+  return GH.busy=(async()=>{
+    try{do{GH.again=false;await syncOnce(false)}while(GH.again);GH.err='';GH.at=Date.now()}
+    catch(e){GH.err=ghWhy(e)}
+    finally{GH.busy=null;ghNote();ghInfo()}
+  })();
+}
+function syncSoon(ms){
+  if(!GH.on||!ghKey())return;
+  const due=Date.now()+ms;if(GH.due&&GH.due<=due)return;
+  clearTimeout(GH.timer);GH.due=due;GH.timer=setTimeout(()=>{GH.due=0;sync()},ms);
+}
+function ghNote(){const s=ghKey()?GH.err:GH.why;$('note').textContent=s;$('note').hidden=!s}
+function ghInfo(){
+  const k=ghKey();$('ghbox').hidden=!GH.on;$('ghk').hidden=$('ghsave').hidden=!!k;$('ghnow').hidden=$('ghdel').hidden=!k;
+  $('ghs').textContent=!k?'Noch aus. Schalte ihn auf jedem Gerät einmal ein, dann ist deine Liste überall gleich.':GH.err||(GH.at?`Eingeschaltet. Zuletzt abgeglichen um ${new Date(GH.at).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})} Uhr.`:'Eingeschaltet.');
+}
+$('ghsave').addEventListener('click',async()=>{
+  const k=$('ghk').value.trim();
+  if(/^gh[a-z]_/.test(k))return bkMsg('Dieser Schlüssel gilt für dein ganzes GitHub-Konto. Erstelle bitte einen „Fine-grained token“ nur für „watchlist-daten“.',true);
+  if(!/^github_pat_\w{40,}$/.test(k))return bkMsg('Das sieht nicht wie ein GitHub-Zugangsschlüssel aus. Er beginnt mit „github_pat_“. Kopiere ihn bitte noch einmal vollständig.',true);
+  $('ghsave').disabled=true;bkMsg('Abgleich wird eingerichtet …');
+  try{
+    const r=await gh(GR,{},k);
+    if(r.private!==true)return bkMsg('Das Projekt „watchlist-daten“ ist öffentlich. Stelle es erst auf privat, sonst kann jeder deine Liste sehen.',true);
+    setDels({});await syncOnce(true,k);localStorage.setItem(GK,k);
+    $('ghk').value='';GH.err='';GH.at=Date.now();ghNote();bkInfo();bkMsg(`Abgleich eingeschaltet. Deine Liste hat jetzt ${bkCount(items.size)}.`);syncSoon(800);backfill();
+  }catch(e){bkMsg(ghWhy(e),true)}
+  finally{$('ghsave').disabled=false}
+});
+$('ghnow').addEventListener('click',async()=>{bkMsg('Wird abgeglichen …');await sync();bkInfo();bkMsg(GH.err||'Alles auf dem neuesten Stand.',!!GH.err)});
+$('ghdel').addEventListener('click',()=>{try{localStorage.removeItem(GK)}catch{}clearTimeout(GH.timer);GH.due=0;GH.err='';ghNote();ghInfo();bkMsg('Abgleich auf diesem Gerät ausgeschaltet. Deine Liste bleibt hier gespeichert.')});
+// look for changes when the app comes back and every half minute while it is open
+document.addEventListener('visibilitychange',()=>{if(!document.hidden||GH.due)sync()});
+addEventListener('online',()=>sync());
+setInterval(()=>{if(!document.hidden)sync()},30000);
+
 // storage
 function localMode(why){
   const K=KEY;
   const read=()=>{try{return JSON.parse(localStorage.getItem(K)||'[]')}catch{return []}};
   const write=()=>{try{localStorage.setItem(K,JSON.stringify([...items.values()]))}catch{}};
-  read().forEach(it=>items.set(it.id,it));save=write;remove=write;
-  $('note').textContent=why;$('note').hidden=false;loaded=true;render();backfill();
+  read().forEach(it=>items.set(it.id,it));save=()=>{write();syncSoon(20000)};remove=id=>{write();tomb([id]);syncSoon(800)};
+  GH.why=why;GH.on=true;loaded=true;render();ghNote();sync().then(backfill);
 }
 async function boot(){
   const cl=self.claude;
