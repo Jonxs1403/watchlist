@@ -282,6 +282,7 @@ form input,form textarea{min-height:46px;border-radius:14px;border:1px solid var
 #bkd .r button{background:var(--bg)}
 #bkd .r .hot{background:var(--acc)}
 #bkd textarea{width:100%;height:110px;resize:none;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:10px 14px;font-size:16px}
+#tmk{min-height:46px;width:100%;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:9px 14px;font-size:16px}
 #bkm{border-radius:14px;padding:12px 16px;background:var(--bg);border:1px solid var(--line);font-weight:600}
 #bkm.err{border-color:var(--acc);color:var(--acc2)}
 #bkm:empty{display:none}
@@ -315,6 +316,11 @@ main{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
     <p>Füge den gesicherten Text ein oder wähle deine Sicherungsdatei.</p>
     <textarea id="bkin" aria-label="Gesicherter Text" placeholder="Text hier einfügen …" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
     <div class="r"><button type="button" class="hot" id="bkload">Text laden</button><button type="button" id="bkpick">Datei wählen</button><input type="file" id="bkf" hidden></div>
+    <h3>Plattformen automatisch</h3>
+    <p id="tms"></p>
+    <input id="tmk" type="text" aria-label="TMDB-Schlüssel" placeholder="TMDB-Schlüssel einfügen …" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="r"><button type="button" id="tmsave">Schlüssel speichern</button><button type="button" id="tmdel">Schlüssel entfernen</button></div>
+    <p>Der Schlüssel bleibt nur auf diesem Gerät und steht nicht in deiner Sicherung. Streaming-Daten: JustWatch über TMDB. Diese App nutzt TMDB, ist aber nicht von TMDB geprüft oder zertifiziert.</p>
   </div>
 </dialog>
 <div class="toast" id="toast" role="status"><span id="tmsg"></span><button id="undo">Rückgängig</button></div>
@@ -449,9 +455,39 @@ function services(offers){
   const rank=n=>{const i=PF_DEFAULT.indexOf(n);return i<0?99:i};
   return l.sort((a,b)=>rank(a)-rank(b));
 }
+// ---- the same data through TMDB, with the person's own key; it stays on this device
+const TK='watchlist-tmdb';
+const tmKey=()=>{try{return localStorage.getItem(TK)||''}catch{return ''}};
+// short key goes into the address, the long token into the header, as TMDB wants it
+function tmdb(path,q={},key=tmKey()){
+  const long=key.length>40,p=new URLSearchParams(long?q:{...q,api_key:key});
+  return getJSON(`https://api.themoviedb.org/3/${path}?${p}`,long?{headers:{Authorization:'Bearer '+key}}:{});
+}
+async function tmFind(x,names,all){
+  if(x.tt){
+    const d=await tmdb('find/'+x.tt,{external_source:'imdb_id'});
+    if(d.tv_results?.[0])return ['tv',d.tv_results[0].id];
+    if(d.movie_results?.[0])return ['movie',d.movie_results[0].id];
+  }
+  const kinds=x.type?[isFilm(x)?'movie':'tv']:['tv','movie'];
+  for(const q of names)for(const k of kinds){
+    const d=await tmdb('search/'+k,{query:q,language:'de-DE'});
+    const m=(d.results||[]).find(m=>x.year&&Math.abs(+(m.first_air_date||m.release_date||'').slice(0,4)-x.year)<=1&&[m.name,m.original_name,m.title,m.original_title].some(t=>t&&all.has(norm(t))));
+    if(m)return [k,m.id];
+  }
+  return null;
+}
+async function tmStreams(x,names,all){
+  const hit=await tmFind(x,names,all);
+  if(!hit)return x.cr?{list:['Crunchyroll'],buy:false}:null;
+  const de=(await tmdb(`${hit[0]}/${hit[1]}/watch/providers`)).results?.DE||{};
+  const offers=['flatrate','free','ads'].flatMap(k=>(de[k]||[]).map(p=>({monetizationType:k.toUpperCase(),package:{clearName:String(p.provider_name)}})));
+  return {list:services(offers),buy:!!(de.rent?.length||de.buy?.length)};
+}
 // null = title unknown there; throws when the service is unreachable
 async function streams(x){
   const names=[...new Set([x.title,...(x.names||[])])].slice(0,3),all=new Set(names.concat(x.names||[]).map(norm));
+  if(tmKey())return tmStreams(x,names,all);
   for(const q of names){
     const d=await getJSON('https://apis.justwatch.com/graphql',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:JWQ,variables:{q}})});
     if(!d.data?.popularTitles)throw Error('justwatch');
@@ -504,7 +540,7 @@ $('s2').addEventListener('scroll',()=>{if(pflOpen())closePfl()});
 addEventListener('resize',closePfl);
 async function findPf(x,auto){
   const run=++P.run;P.found=[];P.done=false;drawPf();$('pfh').textContent='Suche, wo es läuft …';
-  let f,m;try{f=await streams(x)}catch{if(P.run===run)$('pfh').textContent='Streaming-Dienste gerade nicht abrufbar.';return}
+  let f,m;try{f=await streams(x)}catch(e){if(P.run===run)$('pfh').textContent=!tmKey()?'Für die automatische Anzeige fehlt noch dein TMDB-Schlüssel (Startseite: Liste sichern / laden).':e.message==='401'?'Dein TMDB-Schlüssel wird nicht angenommen.':'Streaming-Dienste gerade nicht abrufbar.';return}
   if(P.run!==run||!$('dlg').open)return;
   P.done=true;P.found=f?.list||[];
   if(auto&&!P.touched&&P.found.length)P.on=new Set(P.found);
@@ -949,7 +985,17 @@ function bkApply(){
   if(!ok){items.clear();old.forEach(([k,v])=>items.set(k,v));save();render();return bkMsg('Speichern hat nicht geklappt. Deine bisherige Liste ist unverändert.',true)}
   $('bkin').value='';render();bkInfo();bkMsg(`${bkCount(neu.length)} geladen und gespeichert.`);backfill();
 }
-const bkInfo=()=>{$('bkc').textContent=`Deine Liste hat gerade ${bkCount(items.size)}.`};
+const tmInfo=()=>{const k=tmKey();$('tms').textContent=k?'Eingeschaltet. Bei neuen Titeln sucht die App selbst, wo sie in Deutschland laufen.':'Noch aus. Mit deinem kostenlosen TMDB-Schlüssel zeigt die App selbst, wo ein Titel läuft.';$('tmdel').hidden=!k};
+$('tmsave').addEventListener('click',async()=>{
+  const k=$('tmk').value.trim();
+  if(!/^([0-9a-f]{32}|[\w-]{20,}\.[\w-]{20,}\.[\w-]{20,})$/i.test(k))return bkMsg('Das sieht nicht wie ein TMDB-Schlüssel aus. Kopiere ihn bitte noch einmal vollständig.',true);
+  $('tmsave').disabled=true;bkMsg('Schlüssel wird geprüft …');
+  try{await tmdb('configuration',{},k);localStorage.setItem(TK,k);$('tmk').value='';tmInfo();bkMsg('Schlüssel gespeichert. Fehlende Plattformen werden jetzt ergänzt.');backfill()}
+  catch(e){bkMsg(e.message==='401'?'TMDB nimmt diesen Schlüssel nicht an. Prüfe, ob du ihn vollständig kopiert hast.':'Der Schlüssel konnte nicht geprüft oder gespeichert werden. Versuch es später noch einmal.',true)}
+  finally{$('tmsave').disabled=false}
+});
+$('tmdel').addEventListener('click',()=>{try{localStorage.removeItem(TK)}catch{}tmInfo();bkMsg('Schlüssel entfernt.')});
+const bkInfo=()=>{tmInfo();$('bkc').textContent=`Deine Liste hat gerade ${bkCount(items.size)}.`};
 $('bk').addEventListener('click',()=>{if(!loaded)return;bkNew=null;$('bkq').hidden=true;$('bkin').value='';bkMsg('');bkInfo();$('bkd').showModal();$('bkd').scrollTop=0});
 $('bkx').addEventListener('click',()=>$('bkd').close());
 $('bkcopy').addEventListener('click',async()=>{
