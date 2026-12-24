@@ -1057,9 +1057,9 @@ $('bkn').addEventListener('click',()=>{bkNew=null;$('bkq').hidden=true;bkMsg('Ab
 
 // ---- keep several devices in step through a private GitHub repository; the access key stays on this device
 const GR='repos/Jonxs1403/watchlist-daten',GF=GR+'/contents/watchlist.json',GK='watchlist-github',GD='watchlist-del';
-const GH={on:false,why:'',err:'',at:0,busy:null,again:false,timer:0,due:0};
+const GH={on:false,why:'',err:'',at:0,busy:null,again:false,timer:0,due:0,ctl:new AbortController(),old:null,seen:'',peeking:false};
 const ghKey=()=>{try{return localStorage.getItem(GK)||''}catch{return ''}};
-const gh=(path,opt={},key=ghKey())=>getJSON('https://api.github.com/'+path,{cache:'no-store',...opt,headers:{Authorization:'Bearer '+key,Accept:'application/vnd.github+json'}});
+const gh=(path,opt={},key=ghKey())=>getJSON('https://api.github.com/'+path,{cache:'no-store',...opt,headers:{Authorization:'Bearer '+key,Accept:'application/vnd.github+json'}},GH.ctl.signal);
 const b64=s=>{let o='';for(const c of new TextEncoder().encode(s))o+=String.fromCharCode(c);return btoa(o)};
 const unb64=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,'')),c=>c.charCodeAt(0)));
 // deleted titles are remembered with their time, otherwise the other device would bring them back
@@ -1150,10 +1150,34 @@ $('ghsave').addEventListener('click',async()=>{
 });
 $('ghnow').addEventListener('click',async()=>{bkMsg('Wird abgeglichen …');await sync();bkInfo();bkMsg(GH.err||'Alles auf dem neuesten Stand.',!!GH.err)});
 $('ghdel').addEventListener('click',()=>{try{localStorage.removeItem(GK)}catch{}clearTimeout(GH.timer);GH.due=0;GH.err='';ghNote();ghInfo();bkMsg('Abgleich auf diesem Gerät ausgeschaltet. Deine Liste bleibt hier gespeichert.')});
-// look for changes when the app comes back and every half minute while it is open
-document.addEventListener('visibilitychange',()=>{if(!document.hidden||GH.due)sync()});
-addEventListener('online',()=>sync());
-setInterval(()=>{if(!document.hidden)sync()},30000);
+// tiny question: which version is on GitHub? null when it could not be asked
+async function peek(){
+  const c=new AbortController(),s=setTimeout(()=>c.abort(),5000);
+  try{const r=await fetch(`https://api.github.com/${GR}/commits/main`,{cache:'no-store',signal:c.signal,headers:{Authorization:'Bearer '+ghKey(),Accept:'application/vnd.github.sha'}});return r.ok?(await r.text()).trim():null}
+  catch{return null}finally{clearTimeout(s)}
+}
+// fetch the list only when something new is there
+async function look(){
+  if(!GH.on||!ghKey()||GH.busy||GH.peeking)return;
+  GH.peeking=true;
+  try{const v=await peek();if(v&&v===GH.seen&&!GH.err)return;await sync();GH.seen=GH.err?'':v||''}finally{GH.peeking=false}
+}
+// back in the app: a request that was cut off by leaving is dropped, and right after waking up there may be no network yet
+let waking=false;
+async function wake(){
+  if(waking||document.hidden||!GH.on||!ghKey())return;waking=true;
+  try{
+    if(GH.busy&&GH.busy===GH.old){GH.ctl.abort();await GH.busy;GH.ctl=new AbortController()}
+    GH.old=null;
+    for(const ms of [0,1000,2000,4000]){if(ms)await new Promise(r=>setTimeout(r,ms));if(document.hidden)break;await sync();if(!GH.err)break}
+  }finally{waking=false}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)return wake();if(GH.due)sync();GH.old=GH.busy});
+addEventListener('pageshow',e=>{if(e.persisted)wake()});
+addEventListener('focus',wake);
+addEventListener('online',wake);
+// while the app is open: every 5 seconds, after an error every 30
+let tick=0;setInterval(()=>{if(!document.hidden&&(!GH.err||++tick%6===0))look()},5000);
 
 // storage
 function localMode(why){
