@@ -383,27 +383,52 @@ function visible(){
     .sort((a,b)=>(b.upd||0)-(a.upd||0));
 }
 
+// redraw without flicker: only what differs is changed, pictures already on screen stay
+const idOf=n=>n.dataset?.id||'';
+function morph(a,b){
+  if(a.nodeType!==1){if(a.nodeValue!==b.nodeValue)a.nodeValue=b.nodeValue;return}
+  const h=b.outerHTML;if(a._h===h)return;a._h=h;
+  if(a.tagName==='IMG'&&a.getAttribute('src')===b.getAttribute('src'))return;
+  for(const {name} of [...a.attributes])if(!b.hasAttribute(name))a.removeAttribute(name);
+  for(const {name,value} of b.attributes)if(a.getAttribute(name)!==value)a.setAttribute(name,value);
+  kids(a,b);
+}
+function kids(a,b){
+  const byId=new Map([...a.children].filter(idOf).map(n=>[idOf(n),n]));
+  const keep=new Set([...b.children].map(idOf).filter(Boolean));
+  for(const [k,n] of byId)if(!keep.has(k))n.remove();
+  let o=a.firstChild;
+  for(const n of [...b.childNodes]){
+    const k=idOf(n);let m=k?byId.get(k):o;
+    if(m&&(m.nodeName!==n.nodeName||(!k&&idOf(m))))m=null;
+    if(!m){n._h=n.outerHTML;a.insertBefore(n,o);continue}
+    if(m===o)o=o.nextSibling;else a.insertBefore(m,o);
+    morph(m,n);
+  }
+  while(o){const x=o.nextSibling;o.remove();o=x}
+}
+function paint(el,html){if(el._p===html)return;el._p=html;const t=document.createElement('template');t.innerHTML=html;kids(el,document.importNode(t.content,true))}
 function render(){
   const all=[...items.values()],op=all.filter(isOpen);
   const n=t=>op.filter(i=>i.type===t).length;
-  $('stats').innerHTML=loaded?[[op.length,'offen'],[n('Serie'),'Serien'],[n('Anime'),'Animes'],[n('Film'),'Filme'],[all.length-op.length,'geschaut']].filter((x,i)=>i!==3||x[0]).map(([v,l])=>`<div><b>${v}</b>${l}</div>`).join(''):'<div><b>–</b>lädt …</div>';
+  paint($('stats'),loaded?[[op.length,'offen'],[n('Serie'),'Serien'],[n('Anime'),'Animes'],[n('Film'),'Filme'],[all.length-op.length,'geschaut']].filter((x,i)=>i!==3||x[0]).map(([v,l])=>`<div><b>${v}</b>${l}</div>`).join(''):'<div><b>–</b>lädt …</div>');
   const TL={Alle:'Alle',Serie:'Serien',Anime:'Animes',Film:'Filme'};
-  $('types').innerHTML=Object.keys(TL).map(t=>`<button type="button" class="chip" data-t="${t}" aria-pressed="${F.type===t}">${TL[t]}</button>`).join('');
+  paint($('types'),Object.keys(TL).map(t=>`<button type="button" class="chip" data-t="${t}" aria-pressed="${F.type===t}">${TL[t]}</button>`).join(''));
   const cnt={};op.forEach(i=>pfKeys(i).forEach(p=>{cnt[p]=(cnt[p]||0)+1}));
   const pfs=[...new Set(all.flatMap(pfKeys))].sort((a,b)=>(cnt[b]||0)-(cnt[a]||0));
-  $('pfs').innerHTML=`<button type="button" class="chip" data-p="" aria-pressed="${!F.pf}">Alle Plattformen</button>`+pfs.map(p=>`<button type="button" class="chip" data-p="${esc(p)}" aria-pressed="${F.pf===p}"><i style="background:${pfColor(p==='Ohne Plattform'?'':p)}"></i>${esc(p)} <em>${cnt[p]||0}</em></button>`).join('');
+  paint($('pfs'),`<button type="button" class="chip" data-p="" aria-pressed="${!F.pf}">Alle Plattformen</button>`+pfs.map(p=>`<button type="button" class="chip" data-p="${esc(p)}" aria-pressed="${F.pf===p}"><i style="background:${pfColor(p==='Ohne Plattform'?'':p)}"></i>${esc(p)} <em>${cnt[p]||0}</em></button>`).join(''));
   $('tabs').querySelectorAll('button').forEach(b=>{const on=b.dataset.tab===tab;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;b.querySelector('em').textContent=loaded?(b.dataset.tab==='soon'?all.filter(coming).length:all.length)||'':''});
   $('main').setAttribute('aria-labelledby','tab-'+tab);
   if(!loaded)return;
-  if(!all.length){$('main').innerHTML=`<div class="blank"><h2>Noch leer</h2><p>Trag alles ein, was du schauen willst – egal ob Netflix, Crunchyroll oder Prime.</p><button class="hot" data-act="new">+ Ersten Titel hinzufügen</button></div>`;return}
+  if(!all.length){paint($('main'),`<div class="blank"><h2>Noch leer</h2><p>Trag alles ein, was du schauen willst – egal ob Netflix, Crunchyroll oder Prime.</p><button class="hot" data-act="new">+ Ersten Titel hinzufügen</button></div>`);return}
   const v=visible();
-  if(!v.length){$('main').innerHTML=`<div class="blank"><h2>Nichts gefunden</h2><p>Für diese Filter gibt es keine Titel.</p>${F.q.trim()?`<button class="hot" data-act="addq">+ „${esc(F.q.trim())}“ hinzufügen</button> `:''}<button data-act="reset">Filter zurücksetzen</button></div>`;return}
-  if(tab==='soon'){$('main').innerHTML=soonView(v);return}
-  $('main').innerHTML=ORDER.map(s=>{
+  if(!v.length){paint($('main'),`<div class="blank"><h2>Nichts gefunden</h2><p>Für diese Filter gibt es keine Titel.</p>${F.q.trim()?`<button class="hot" data-act="addq">+ „${esc(F.q.trim())}“ hinzufügen</button> `:''}<button data-act="reset">Filter zurücksetzen</button></div>`);return}
+  if(tab==='soon'){paint($('main'),soonView(v));return}
+  paint($('main'),ORDER.map(s=>{
     const g=v.filter(i=>i.st===s);if(!g.length)return'';
     const shelf=s==='laeuft',closed=s==='fertig'&&!open.fertig;
     return `<section class="sec"><div class="sh"><h2>${ST[s]}</h2><span class="cnt">${g.length}</span>${s==='fertig'?`<button type="button" class="tog" data-act="tog">${closed?'Anzeigen':'Ausblenden'}</button>`:''}</div>${closed?'':`<div class="${shelf?'shelf':'grid'}">${g.map(poster).join('')}</div>`}</section>`;
-  }).join('');
+  }).join(''));
 }
 
 function put(it){it.upd=Date.now();items.set(it.id,it);render();Promise.resolve(save(it)).catch(()=>flash('Speichern fehlgeschlagen',false))}
