@@ -324,13 +324,13 @@ main{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
     <p id="tms"></p>
     <input id="tmk" type="text" aria-label="TMDB-Schlüssel" placeholder="TMDB-Schlüssel einfügen …" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
     <div class="r"><button type="button" id="tmsave">Schlüssel speichern</button><button type="button" id="tmdel">Schlüssel entfernen</button></div>
-    <p>Der Schlüssel bleibt nur auf diesem Gerät und steht nicht in deiner Sicherung. Streaming-Daten: JustWatch über TMDB. Diese App nutzt TMDB, ist aber nicht von TMDB geprüft oder zertifiziert.</p>
+    <p>Ist der Abgleich eingeschaltet, liegt der Schlüssel auch in deinem privaten GitHub-Projekt und gilt auf allen deinen Geräten. In deiner Sicherung steht er nicht. Streaming-Daten: JustWatch über TMDB. Diese App nutzt TMDB, ist aber nicht von TMDB geprüft oder zertifiziert.</p>
     <div id="ghbox" hidden>
     <h3>Abgleich PC und Handy</h3>
     <p id="ghs"></p>
     <input id="ghk" type="text" aria-label="GitHub-Zugangsschlüssel" placeholder="GitHub-Zugangsschlüssel einfügen …" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
     <div class="r"><button type="button" id="ghsave">Abgleich einschalten</button><button type="button" id="ghnow">Jetzt abgleichen</button><button type="button" id="ghdel">Abgleich ausschalten</button></div>
-    <p>Deine Liste liegt dafür in deinem privaten GitHub-Projekt. Der Zugangsschlüssel bleibt nur auf diesem Gerät und steht nicht in deiner Sicherung.</p>
+    <p>Deine Liste und dein TMDB-Schlüssel liegen dafür in deinem privaten GitHub-Projekt. Der Zugangsschlüssel bleibt nur auf diesem Gerät und steht nicht in deiner Sicherung.</p>
     </div>
   </div>
 </dialog>
@@ -491,8 +491,8 @@ function services(offers){
   const rank=n=>{const i=PF_DEFAULT.indexOf(n);return i<0?99:i};
   return l.sort((a,b)=>rank(a)-rank(b));
 }
-// ---- the same data through TMDB, with the person's own key; it stays on this device
-const TK='watchlist-tmdb';
+// ---- the same data through TMDB, with the person's own key; it stays on this device and, if switched on, in their private repository
+const TK='watchlist-tmdb',TU='watchlist-tmdb-upd',TMRE=/^([0-9a-f]{32}|[\w-]{20,}\.[\w-]{20,}\.[\w-]{20,})$/i;
 const tmKey=()=>{try{return localStorage.getItem(TK)||''}catch{return ''}};
 // short key goes into the address, the long token into the header, as TMDB wants it
 function tmdb(path,q={},key=tmKey()){
@@ -1026,13 +1026,13 @@ function bkApply(){
 const tmInfo=()=>{const k=tmKey();$('tms').textContent=k?'Eingeschaltet. Bei neuen Titeln sucht die App selbst, wo sie in Deutschland laufen.':'Noch aus. Mit deinem kostenlosen TMDB-Schlüssel zeigt die App selbst, wo ein Titel läuft.';$('tmdel').hidden=!k};
 $('tmsave').addEventListener('click',async()=>{
   const k=$('tmk').value.trim();
-  if(!/^([0-9a-f]{32}|[\w-]{20,}\.[\w-]{20,}\.[\w-]{20,})$/i.test(k))return bkMsg('Das sieht nicht wie ein TMDB-Schlüssel aus. Kopiere ihn bitte noch einmal vollständig.',true);
+  if(!TMRE.test(k))return bkMsg('Das sieht nicht wie ein TMDB-Schlüssel aus. Kopiere ihn bitte noch einmal vollständig.',true);
   $('tmsave').disabled=true;bkMsg('Schlüssel wird geprüft …');
-  try{await tmdb('configuration',{},k);localStorage.setItem(TK,k);$('tmk').value='';tmInfo();bkMsg('Schlüssel gespeichert. Fehlende Plattformen werden jetzt ergänzt.');backfill()}
+  try{await tmdb('configuration',{},k);setTm(k,Date.now());$('tmk').value='';tmInfo();bkMsg('Schlüssel gespeichert. Fehlende Plattformen werden jetzt ergänzt.');backfill()}
   catch(e){bkMsg(e.message==='401'?'TMDB nimmt diesen Schlüssel nicht an. Prüfe, ob du ihn vollständig kopiert hast.':'Der Schlüssel konnte nicht geprüft oder gespeichert werden. Versuch es später noch einmal.',true)}
   finally{$('tmsave').disabled=false}
 });
-$('tmdel').addEventListener('click',()=>{try{localStorage.removeItem(TK)}catch{}tmInfo();bkMsg('Schlüssel entfernt.')});
+$('tmdel').addEventListener('click',()=>{try{setTm('',Date.now())}catch{}tmInfo();bkMsg(ghKey()?'Schlüssel auf allen Geräten entfernt.':'Schlüssel entfernt.')});
 const bkInfo=()=>{tmInfo();ghInfo();$('bkc').textContent=`Deine Liste hat gerade ${bkCount(items.size)}.`};
 $('bk').addEventListener('click',()=>{if(!loaded)return;bkNew=null;$('bkq').hidden=true;$('bkin').value='';bkMsg('');bkInfo();$('bkd').showModal();$('bkd').scrollTop=0});
 $('bkx').addEventListener('click',()=>$('bkd').close());
@@ -1059,7 +1059,7 @@ $('bkn').addEventListener('click',()=>{bkNew=null;$('bkq').hidden=true;bkMsg('Ab
 
 // ---- keep several devices in step through a private GitHub repository; the access key stays on this device
 const GR='repos/Jonxs1403/watchlist-daten',GF=GR+'/contents/watchlist.json',GK='watchlist-github',GD='watchlist-del';
-const GH={on:false,why:'',err:'',at:0,busy:null,again:false,timer:0,due:0,ctl:new AbortController(),old:null,seen:'',peeking:false};
+const GH={on:false,why:'',err:'',at:0,busy:null,again:false,timer:0,due:0,set:true,ctl:new AbortController(),old:null,seen:'',peeking:false};
 const ghKey=()=>{try{return localStorage.getItem(GK)||''}catch{return ''}};
 const gh=(path,opt={},key=ghKey())=>getJSON('https://api.github.com/'+path,{cache:'no-store',...opt,headers:{Authorization:'Bearer '+key,Accept:'application/vnd.github+json'}},GH.ctl.signal);
 const b64=s=>{let o='';for(const c of new TextEncoder().encode(s))o+=String.fromCharCode(c);return btoa(o)};
@@ -1116,13 +1116,33 @@ async function syncOnce(first,key=ghKey()){
     await new Promise(r=>setTimeout(r,500+Math.random()*1000));
   }
 }
-const ghWhy=e=>({401:'Der GitHub-Zugangsschlüssel ist ungültig oder abgelaufen. Erstelle einen neuen.',403:'Der GitHub-Zugangsschlüssel darf nicht speichern. Er braucht bei „Contents“ das Recht „Read and write“.',404:'Der GitHub-Zugangsschlüssel gilt nicht für das Projekt „watchlist-daten“.',file:'Die Liste auf GitHub ist beschädigt. Es wurde nichts überschrieben.'}[e.message]||'Abgleich gerade nicht möglich. Deine Änderungen sind auf diesem Gerät gespeichert und werden später abgeglichen.');
+// the TMDB key travels in a file of its own; the newest entry or removal wins
+const GS=GR+'/contents/einstellungen.json';
+const tmUpd=()=>{try{return +localStorage.getItem(TU)||(tmKey()?1:0)}catch{return 0}};
+function setTm(k,upd,quiet){if(k)localStorage.setItem(TK,k);else localStorage.removeItem(TK);localStorage.setItem(TU,upd);if(!quiet){GH.set=true;syncSoon(300)}}
+async function syncKey(){
+  const key=ghKey();
+  for(let n=0;;n++){
+    let f=null,far={tmdb:'',upd:0};
+    try{f=await gh(GS,{},key)}catch(e){if(e.message!=='404')throw e}
+    if(f)try{const o=JSON.parse(unb64(f.content));if(Number.isFinite(o.upd)&&(o.tmdb===''||TMRE.test(o.tmdb)))far=o}catch{}
+    if(ghKey()!==key)return;
+    if(far.upd>tmUpd()){const neu=far.tmdb!==tmKey();setTm(far.tmdb,far.upd,true);tmInfo();if(neu&&far.tmdb)backfill();return}
+    if(far.upd===tmUpd())return;
+    if((await gh(GR,{},key)).private!==true)throw Error('public');
+    const me={v:1,tmdb:tmKey(),upd:tmUpd()};
+    try{await gh(GS,{method:'PUT',body:JSON.stringify({message:'Einstellungen aktualisiert',content:b64(JSON.stringify(me)),...(f?{sha:f.sha}:{})})},key);if(me.upd!==tmUpd())continue;return}
+    catch(e){if(n>3||!/^(409|422)$/.test(e.message))throw e}
+    await new Promise(r=>setTimeout(r,500+Math.random()*1000));
+  }
+}
+const ghWhy=e=>({public:'Das Projekt „watchlist-daten“ ist öffentlich. Stelle es auf GitHub wieder auf privat.',401:'Der GitHub-Zugangsschlüssel ist ungültig oder abgelaufen. Erstelle einen neuen.',403:'Der GitHub-Zugangsschlüssel darf nicht speichern. Er braucht bei „Contents“ das Recht „Read and write“.',404:'Der GitHub-Zugangsschlüssel gilt nicht für das Projekt „watchlist-daten“.',file:'Die Liste auf GitHub ist beschädigt. Es wurde nichts überschrieben.'}[e.message]||'Abgleich gerade nicht möglich. Deine Änderungen sind auf diesem Gerät gespeichert und werden später abgeglichen.');
 function sync(){
   if(!GH.on||!ghKey())return Promise.resolve();
   if(GH.busy){GH.again=true;return GH.busy}
   clearTimeout(GH.timer);GH.due=0;
   return GH.busy=(async()=>{
-    try{do{GH.again=false;await syncOnce(false)}while(GH.again);GH.err='';GH.at=Date.now()}
+    try{do{GH.again=false;await syncOnce(false);if(GH.set){GH.set=false;try{await syncKey()}catch(e){GH.set=true;throw e}}}while(GH.again);GH.err='';GH.at=Date.now()}
     catch(e){GH.err=ghWhy(e)}
     finally{GH.busy=null;ghNote();ghInfo()}
   })();
@@ -1145,7 +1165,7 @@ $('ghsave').addEventListener('click',async()=>{
   try{
     const r=await gh(GR,{},k);
     if(r.private!==true)return bkMsg('Das Projekt „watchlist-daten“ ist öffentlich. Stelle es erst auf privat, sonst kann jeder deine Liste sehen.',true);
-    setDels({});await syncOnce(true,k);localStorage.setItem(GK,k);
+    setDels({});await syncOnce(true,k);localStorage.setItem(GK,k);GH.set=true;
     $('ghk').value='';GH.err='';GH.at=Date.now();ghNote();bkInfo();bkMsg(`Abgleich eingeschaltet. Deine Liste hat jetzt ${bkCount(items.size)}.`);syncSoon(800);backfill();
   }catch(e){bkMsg(ghWhy(e),true)}
   finally{$('ghsave').disabled=false}
@@ -1162,7 +1182,7 @@ async function peek(){
 async function look(){
   if(!GH.on||!ghKey()||GH.busy||GH.peeking)return;
   GH.peeking=true;
-  try{const v=await peek();if(v&&v===GH.seen&&!GH.err)return;await sync();GH.seen=GH.err?'':v||''}finally{GH.peeking=false}
+  try{const v=await peek();if(v&&v===GH.seen&&!GH.err&&!GH.set)return;GH.set=true;await sync();GH.seen=GH.err?'':v||''}finally{GH.peeking=false}
 }
 // back in the app: a request that was cut off by leaving is dropped, and right after waking up there may be no network yet
 let waking=false;
